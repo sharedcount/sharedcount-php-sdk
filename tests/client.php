@@ -1,0 +1,135 @@
+<?php
+// Run with "php tests/run.php". Do not rely on zend.assertions being enabled.
+function checkSame($expected, $actual, $description)
+{
+    if ($expected !== $actual) {
+        throw new Exception($description);
+    }
+}
+
+function expectFailure($class, callable $call, $description)
+{
+    try {
+        $call();
+    } catch (Throwable $e) {
+        checkSame($class, get_class($e), $description . ' exception type');
+        return $e;
+    }
+    throw new Exception($description . ' did not throw');
+}
+
+function checkRequest($response, $method, $path, $params)
+{
+    checkSame($method, $response['method'], "$path method");
+    checkSame('/v1.0' . $path, $response['path'], "$path path");
+    checkSame($params, $response['params'], "$path decoded parameters");
+
+    $pairs = [];
+    foreach ($params as $name => $value) {
+        $pairs[] = $name . '=' . rawurlencode($value);
+    }
+    checkSame(implode('&', $pairs), $response['query'], "$path RFC 3986 query");
+    if ($method === 'GET') {
+        checkSame('', $response['body'], "$path GET body");
+    }
+}
+
+function runTests($origin, $refusedOrigin)
+{
+    // Verify the legacy entry point without the repository root on the include path.
+    chdir(__DIR__);
+    set_include_path('.');
+    require __DIR__ . '/../index.php';
+    require_once __DIR__ . '/../lib/api.php';
+    checkSame(true, class_exists('SharedcountApi', false), 'API included');
+    checkSame(true, class_exists('CurlHelper', false), 'helper included');
+
+    // Override only the private base URL. Production callers still use HTTPS.
+    $client = new SharedcountApi('initial');
+    $base = new ReflectionProperty(SharedcountApi::class, 'url');
+    if (PHP_VERSION_ID < 80100) {
+        $base->setAccessible(true);
+    }
+    checkSame('https://api.sharedcount.com/v1.0', $base->getValue($client), 'default base');
+    $client->setSubDomain('custom');
+    checkSame('https://custom.sharedcount.com/v1.0', $base->getValue($client), 'subdomain setter');
+    $client = new SharedcountApi('initial', 'other');
+    checkSame('https://other.sharedcount.com/v1.0', $base->getValue($client), 'constructor subdomain');
+    $base->setValue($client, $origin . '/v1.0');
+    checkSame(null, $client->getLastHttpStatus(), 'initial status');
+    echo "PASS includes and legacy constructor\n";
+
+    checkRequest($client->quota(), 'GET', '/quota', ['apikey' => 'initial']);
+    $auth = ['apikey' => 'test &+=#?%2F/雪'];
+    $client->setApiToken($auth['apikey']);
+    $urls = [
+        'https://example.test/?x=a=b&apikey=extra&url=other#more?x=1',
+        'https://example.test/a+b c?q=one+two&escaped=%26%3D%2B%20%25%23%2F',
+        'https://例え.test/雪/é?q=قهوة&lang=日本語#☕',
+        'https%3A%2F%2Fexample.test%2F%3Fa%3Db',
+    ];
+    foreach ($urls as $url) {
+        checkRequest($client->get($url), 'GET', '', $auth + ['url' => $url]);
+        checkSame(200, $client->getLastHttpStatus(), 'lookup status');
+    }
+    $uri = new class {
+        public function __toString()
+        {
+            return 'https://example.test/?q=1+2';
+        }
+    };
+    checkRequest($client->get($uri), 'GET', '', $auth + ['url' => (string) $uri]);
+    checkRequest($client->quota(), 'GET', '/quota', $auth);
+    checkRequest($client->usage(), 'GET', '/usage', $auth);
+    checkRequest($client->status(), 'GET', '/status', []);
+    checkRequest($client->getWhiteListedDomains(), 'GET', '/user/domain_whitelist', $auth + ['redirected' => '1']);
+    checkSame(200, $client->getLastHttpStatus(), 'final status after redirect');
+    echo "PASS lookup encoding, quota, usage, public status and allowlist redirect\n";
+
+    $post = $client->bulkPost($urls);
+    checkRequest($post, 'POST', '/bulk', $auth);
+    checkSame('text/plain', $post['contentType'], 'bulk content type');
+    checkSame(implode("\n", $urls), $post['body'], 'exact newline-delimited bulk body');
+    checkRequest($client->bulkGet($post['bulk_id']), 'GET', '/bulk', $auth + ['bulk_id' => $post['bulk_id']]);
+    checkRequest($client->bulkGet(42), 'GET', '/bulk', $auth + ['bulk_id' => '42']);
+    checkRequest($client->bulkPost([]), 'POST', '/bulk', $auth);
+    echo "PASS bulk submission and polling\n";
+
+    checkRequest(CurlHelper::curlGet($origin . '/v1.0/status'), 'GET', '/status', []);
+    $post = CurlHelper::curlPost($origin . '/v1.0/bulk', 'one');
+    checkRequest($post, 'POST', '/bulk', []);
+    checkSame('one', $post['body'], 'static curlPost body');
+    checkSame(null, $client->get('null'), 'valid JSON null');
+    checkSame(false, $client->get('false'), 'valid JSON false');
+    checkSame(0, $client->get('0'), 'valid JSON zero');
+    echo "PASS static helpers and scalar JSON compatibility\n";
+
+    $copy = clone $client;
+    checkSame(['error' => ['message' => 'Slow down', 'retry' => true]], $client->get('rate-limit'), 'GET error payload');
+    checkSame(429, $client->getLastHttpStatus(), 'GET error status');
+    checkSame(['error' => 'Invalid batch'], $client->bulkPost(['reject-bulk']), 'POST error payload');
+    checkSame(400, $client->getLastHttpStatus(), 'POST error status');
+    checkSame(200, $copy->getLastHttpStatus(), 'independent client status');
+
+    foreach (['invalid' => 200, 'empty' => 502] as $input => $status) {
+        $error = expectFailure(UnexpectedValueException::class, fn() => $client->get($input), $input);
+        checkSame($status, $client->getLastHttpStatus(), "$input JSON status");
+        checkSame(false, strpos($error->getMessage(), '{broken'), 'response omitted from exception');
+    }
+    echo "PASS HTTP error payloads, malformed JSON and empty responses\n";
+
+    foreach ([0, -1, 0.5, '1', true, null] as $badTimeout) {
+        expectFailure(InvalidArgumentException::class, fn() => $client->setTimeout($badTimeout), 'invalid timeout');
+    }
+    $client->setTimeout(1);
+    $base->setValue($client, $refusedOrigin . '/v1.0');
+    $error = expectFailure(RuntimeException::class, fn() => $client->bulkPost($urls), 'connection refused');
+    checkSame(CURLE_COULDNT_CONNECT, $error->getCode(), 'connection error code');
+    checkSame(false, strpos($error->getMessage(), 'apikey'), 'query omitted from exception');
+    checkSame(null, $client->getLastHttpStatus(), 'status cleared after transport failure');
+    $base->setValue($client, $origin . '/v1.0');
+    $error = expectFailure(RuntimeException::class, fn() => $client->get('slow'), 'timeout');
+    checkSame(CURLE_OPERATION_TIMEDOUT, $error->getCode(), 'timeout error code');
+    checkSame(null, $client->getLastHttpStatus(), 'timeout status');
+    echo "PASS transport failures and configurable timeout\n";
+}

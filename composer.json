@@ -1,5 +1,6 @@
 {
     "name": "sharedcount/sharedcount-sdk",
+    "description": "PHP client for the SharedCount v1.0 API",
     "license": "MIT",
     "authors": [
         {
@@ -7,5 +8,15 @@
             "email": "rockstar@fluxtechs.com"
         }
     ],
-    "require": {}
+    "require": {
+        "php": ">=7.4",
+        "ext-curl": "*",
+        "ext-json": "*"
+    },
+    "autoload": {
+        "classmap": ["lib/"]
+    },
+    "scripts": {
+        "test": "@php tests/run.php"
+    }
 }
