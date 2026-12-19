@@ -1,0 +1,31 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['7.4', '8.0', '8.1', '8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: curl, json
+          tools: composer:v2
+          coverage: none
+      - name: Check PHP syntax
+        run: git ls-files -z '*.php' | xargs -0 -n 1 php -l
+      - name: Validate and install package
+        run: |
+          composer validate --strict
+          composer install --no-interaction --no-progress
+          php -r 'require "vendor/autoload.php"; exit(class_exists("CurlHelper") && class_exists("SharedcountApi") ? 0 : 1);'
+      - name: Run local HTTP tests
+        run: composer test

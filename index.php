@@ -1,3 +1,2 @@
 <?php
-require_once('./lib/api.php');
-
+require_once __DIR__ . '/lib/api.php';

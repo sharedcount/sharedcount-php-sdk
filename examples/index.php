@@ -1,29 +1,42 @@
 <?php
+require_once __DIR__ . '/../index.php';
 
-require_once('api.php');
-$sharedcountApiInstance = new SharedcountApi('YOUR_API_KEY');
+$apiKey = getenv('SHAREDCOUNT_API_KEY');
+if ($apiKey === false || $apiKey === '') {
+    echo "Set SHAREDCOUNT_API_KEY before running this example.\n";
+    exit(1);
+}
 
-//Return share counts for a URL.
-$urlGetResponse = $sharedcountApiInstance->bulkGet($url);
+$client = new SharedcountApi($apiKey);
+$client->setTimeout(15);
 
-//Post a large number of URLs all at once to calculate bulk social counts.
-//Get bulk_id from bulk post response, then using bulkGet to get result
-$urls = array('url1', 'url2');
+function checkResponse(SharedcountApi $client, $result)
+{
+    $status = $client->getLastHttpStatus();
+    if ($status >= 400) {
+        throw new RuntimeException("SharedCount returned HTTP $status.");
+    }
+    return $result;
+}
 
-$bulkPostResponse = $sharedcountApiInstance->bulkPost($urls);
+try {
+    $url = 'https://example.com/article?lang=en&view=full#comments';
+    $counts = checkResponse($client, $client->get($url));
 
-$bulkId = $bulkPostResponse['bulk_id'];
+    $urls = [$url, 'https://example.com/another-article'];
+    $submission = checkResponse($client, $client->bulkPost($urls));
+    if (!isset($submission['bulk_id'])) {
+        throw new RuntimeException('SharedCount did not return a bulk ID.');
+    }
 
-$bulkResponse = $sharedcountApiInstance->bulkGet($bulkId);
-
-//Return historical quota usage information.
-$usage = $sharedcountApiInstance->usage();
-
-//Return information about your quota allocation for the day.
-$quota = $sharedcountApiInstance->quota();
-
-//Return a list of domains added to your domain whitelist, and whether the domain whitelist is currently being enforced.
-$domainWhiteList = $sharedcountApiInstance->getWhiteListedDomains();
-
-//Check to see if the SharedCount API is currently up.
-$status = $sharedcountApiInstance->status();
+    // Poll once. If the job is pending, keep the ID and poll again later.
+    $bulkResponse = checkResponse($client, $client->bulkGet($submission['bulk_id']));
+    $usage = checkResponse($client, $client->usage());
+    $quota = checkResponse($client, $client->quota());
+    $domains = checkResponse($client, $client->getWhiteListedDomains());
+    $status = checkResponse($client, $client->status());
+    echo "All requests completed.\n";
+} catch (RuntimeException $error) {
+    echo $error->getMessage(), "\n";
+    exit(1);
+}

@@ -1,58 +1,84 @@
 <?php
-require_once('curl_helper.php');
+require_once __DIR__ . '/curl_helper.php';
 
 class SharedcountApi
 {
     private $apiToken;
     private $url;
+    private $http;
+
     const DOMAIN = 'sharedcount.com';
-    function __construct($apiToken, $subDomain = 'api')
+
+    public function __construct($apiToken, $subDomain = 'api')
     {
+        $this->http = new CurlHelper();
         $this->setApiToken($apiToken);
         $this->setSubDomain($subDomain);
     }
-    function setApiToken($apiToken)
+
+    public function __clone()
+    {
+        $this->http = clone $this->http;
+    }
+
+    public function setApiToken($apiToken)
     {
         $this->apiToken = $apiToken;
     }
-    function setSubDomain($subDomain)
+
+    public function setSubDomain($subDomain)
     {
         $this->url = "https://" . $subDomain . "." . self::DOMAIN . "/v1.0";
     }
-    function get($urlToCheck)
+
+    public function setTimeout($seconds)
     {
-        $response = CurlHelper::curlGet($this->url . "?apikey=" . $this->apiToken . "&url=" . $urlToCheck);
-        return $response;
+        $this->http->setTimeout($seconds);
     }
-    function quota()
+
+    public function getLastHttpStatus()
     {
-        $response = CurlHelper::curlGet($this->url . "/quota?apikey=" . $this->apiToken);
-        return $response;
+        return $this->http->getLastHttpStatus();
     }
-    function usage()
+
+    public function get($urlToCheck)
     {
-        $response = CurlHelper::curlGet($this->url . "/usage?apikey=" . $this->apiToken);
-        return $response;
+        return $this->request('', ['url' => (string) $urlToCheck]);
     }
-    function getWhiteListedDomains()
+
+    public function quota()
     {
-        $response = CurlHelper::curlGet($this->url . "/domain_whitelist?apikey=" . $this->apiToken);
-        return $response;
+        return $this->request('/quota');
     }
-    function status()
+
+    public function usage()
     {
-        $response = CurlHelper::curlGet($this->url . "/status");
-        return $response;
+        return $this->request('/usage');
     }
-    function bulkPost($urlArray)
+
+    public function getWhiteListedDomains()
     {
-        $urlArray = implode("\n", $urlArray);
-        $response = CurlHelper::curlPost($this->url . "/bulk?apikey=" . $this->apiToken, $urlArray);
-        return $response;
+        return $this->request('/domain_whitelist');
     }
-    function bulkGet($bulkId)
+
+    public function status()
     {
-        $response = CurlHelper::curlGet($this->url . "/bulk?apikey=" . $this->apiToken . "&bulk_id=" . $bulkId);
-        return $response;
+        return $this->http->request($this->url . '/status');
+    }
+
+    public function bulkPost($urlArray)
+    {
+        return $this->request('/bulk', [], implode("\n", $urlArray));
+    }
+
+    public function bulkGet($bulkId)
+    {
+        return $this->request('/bulk', ['bulk_id' => (string) $bulkId]);
+    }
+
+    private function request($path, array $params = [], $body = null)
+    {
+        $query = http_build_query(['apikey' => (string) $this->apiToken] + $params, '', '&', PHP_QUERY_RFC3986);
+        return $this->http->request($this->url . $path . '?' . $query, $body);
     }
 }
