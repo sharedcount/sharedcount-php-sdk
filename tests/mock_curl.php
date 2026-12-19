@@ -21,6 +21,9 @@ if (PHP_SAPI === 'cli' && !extension_loaded('curl')) {
 
     function curl_setopt_array($handle, $options)
     {
+        if (strpos($options[CURLOPT_URL], '&url=setup-error') !== false) {
+            throw new LogicException('Simulated setup failure', 42, new Exception('Previous failure'));
+        }
         $handle->options = $options;
         return true;
     }
@@ -34,7 +37,7 @@ if (PHP_SAPI === 'cli' && !extension_loaded('curl')) {
         parse_str($query, $params);
         $refused = $url['port'] === 2;
         $slow = ($params['url'] ?? '') === 'slow';
-        $timeout = $refused || $slow ? 1 : 30;
+        $timeout = ($refused && $url['path'] === '/v1.0/bulk') || $slow ? 1 : 30;
         checkSame($timeout, $options[CURLOPT_TIMEOUT], 'total timeout');
         checkSame(min(10, $timeout), $options[CURLOPT_CONNECTTIMEOUT], 'connection timeout');
         checkSame(true, $options[CURLOPT_RETURNTRANSFER], 'return response');

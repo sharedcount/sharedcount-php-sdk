@@ -6,12 +6,21 @@ class CurlHelper
 
     public static function curlGet($url)
     {
-        return (new self())->request($url);
+        return (new self())->request(self::takeUrl($url));
     }
 
     public static function curlPost($url, $data)
     {
-        return (new self())->request($url, $data ?? '');
+        return (new self())->request(self::takeUrl($url), $data ?? '');
+    }
+
+    // PHP captures the current parameter values in exception traces. Clear each
+    // public method's local argument before any operation that can fail.
+    private static function takeUrl(&$url)
+    {
+        $target = $url;
+        $url = null;
+        return $target;
     }
 
     public function setTimeout($seconds)
@@ -31,6 +40,27 @@ class CurlHelper
     public function request($url, $body = null)
     {
         $this->lastHttpStatus = null;
+        try {
+            $response = $this->transfer(self::takeUrl($url), $body);
+        } catch (Throwable $error) {
+            // The transfer and native cURL frames can contain the URL and
+            // options array. Recreate the failure without chaining those frames.
+            $type = get_class($error);
+            throw new $type($error->getMessage(), $error->getCode());
+        }
+
+        // Preserve JSON payloads even on HTTP errors.
+        $result = json_decode($response, true);
+        if (json_last_error() !== JSON_ERROR_NONE) {
+            throw new UnexpectedValueException(
+                'Invalid JSON response (HTTP ' . $this->lastHttpStatus . '): ' . json_last_error_msg()
+            );
+        }
+        return $result;
+    }
+
+    private function transfer($url, $body)
+    {
         $curl = curl_init();
         if ($curl === false) {
             throw new RuntimeException('Failed to initialize cURL.');
@@ -63,17 +93,9 @@ class CurlHelper
                 throw new RuntimeException('cURL request failed: ' . curl_strerror($code), $code);
             }
             $this->lastHttpStatus = curl_getinfo($curl, CURLINFO_HTTP_CODE);
+            return $response;
         } finally {
             curl_close($curl);
         }
-
-        // Preserve JSON payloads even on HTTP errors.
-        $result = json_decode($response, true);
-        if (json_last_error() !== JSON_ERROR_NONE) {
-            throw new UnexpectedValueException(
-                'Invalid JSON response (HTTP ' . $this->lastHttpStatus . '): ' . json_last_error_msg()
-            );
-        }
-        return $result;
     }
 }

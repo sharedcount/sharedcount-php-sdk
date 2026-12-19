@@ -34,6 +34,67 @@ function checkRequest($response, $method, $path, $params)
     }
 }
 
+function checkTraceContents(Throwable $error, $key, $url, $description)
+{
+    checkSame(null, $error->getPrevious(), "$description previous exception");
+    checkSame(true, isset($error->getTrace()[0]['args']), "$description captured arguments");
+    $formats = [
+        'trace' => print_r($error->getTrace(), true),
+        'trace string' => $error->getTraceAsString(),
+        'exception string' => (string) $error,
+    ];
+    foreach ($formats as $format => $rendered) {
+        foreach ([$key, rawurlencode($key), $url, 'apikey='] as $sensitive) {
+            checkSame(false, strpos($rendered, $sensitive), "$description leaked in $format");
+        }
+    }
+}
+
+function checkFailureTraces($origin, $refusedOrigin, ReflectionProperty $base)
+{
+    ini_set('zend.exception_ignore_args', '0');
+    checkSame(false, (bool) ini_get('zend.exception_ignore_args'), 'exception argument capture enabled');
+    // Older PHP versions have a fixed limit for rendered arguments.
+    ini_set('zend.exception_string_param_max_len', '4096');
+
+    $key = bin2hex(random_bytes(16)) . '+/';
+    $client = new SharedcountApi($key);
+    $cases = [
+        [$origin, 'invalid', UnexpectedValueException::class],
+        [$refusedOrigin, 'invalid', RuntimeException::class],
+    ];
+    if (!extension_loaded('curl')) {
+        $cases[] = [$origin, 'setup-error', LogicException::class];
+    }
+
+    foreach ($cases as [$host, $input, $class]) {
+        $base->setValue($client, $host . '/v1.0');
+        $url = $host . '/v1.0?apikey=' . rawurlencode($key) . '&url=' . $input;
+        // Passing these closures to expectFailure would put their captures in its own trace frame.
+        foreach ([
+            'client' => fn() => $client->get($input),
+            'request' => fn() => (new CurlHelper())->request($url),
+            'curlGet' => fn() => CurlHelper::curlGet($url),
+            'curlPost' => fn() => CurlHelper::curlPost($url, 'one'),
+        ] as $name => $call) {
+            $description = "$name $input $class";
+            try {
+                $call();
+            } catch (Throwable $error) {
+                checkSame($class, get_class($error), "$description exception type");
+                checkTraceContents($error, $key, $url, $description);
+                if ($input === 'setup-error') {
+                    checkSame(42, $error->getCode(), "$description code");
+                    checkSame('Simulated setup failure', $error->getMessage(), "$description message");
+                }
+                continue;
+            }
+            throw new Exception("$description did not throw");
+        }
+    }
+    echo "PASS authenticated URLs omitted from captured and rendered exceptions\n";
+}
+
 function runTests($origin, $refusedOrigin)
 {
     // Verify the legacy entry point without the repository root on the include path.
@@ -117,6 +178,8 @@ function runTests($origin, $refusedOrigin)
         checkSame(false, strpos($error->getMessage(), '{broken'), 'response omitted from exception');
     }
     echo "PASS HTTP error payloads, malformed JSON and empty responses\n";
+
+    checkFailureTraces($origin, $refusedOrigin, $base);
 
     foreach ([0, -1, 0.5, '1', true, null] as $badTimeout) {
         expectFailure(InvalidArgumentException::class, fn() => $client->setTimeout($badTimeout), 'invalid timeout');
