@@ -95,6 +95,8 @@ function checkFailureTraces($origin, $refusedOrigin, ReflectionProperty $base)
         }
     } else {
         // Native cURL converts POST fields to strings during setup.
+        // PHP 7.4 cURL does not stringify object POST fields, so this path only throws on PHP 8+.
+        if (PHP_VERSION_ID >= 80000) {
         $body = new class {
             public function __toString()
             {
@@ -104,6 +106,7 @@ function checkFailureTraces($origin, $refusedOrigin, ReflectionProperty $base)
         $error = expectFailure(LogicException::class, fn() => CurlHelper::curlPost($origin, $body), 'POST conversion');
         checkSame(false, strpos($error->getMessage(), 'customer='), 'POST conversion query omitted');
         checkSame(null, $error->getPrevious(), 'POST conversion previous exception');
+        }
     }
 
     foreach ($cases as [$host, $input, $class, $code, $message]) {
