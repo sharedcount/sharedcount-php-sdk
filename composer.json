@@ -1,13 +1,23 @@
 {
     "name": "sharedcount/sharedcount-sdk",
     "description": "PHP client for the SharedCount v1.0 API",
+    "keywords": ["sharedcount", "social shares", "facebook", "pinterest", "api", "sdk"],
+    "homepage": "https://www.sharedcount.com/",
     "license": "MIT",
     "authors": [
         {
             "name": "ft-rockstar",
             "email": "rockstar@fluxtechs.com"
+        },
+        {
+            "name": "SharedCount",
+            "homepage": "https://www.sharedcount.com/"
         }
     ],
+    "support": {
+        "issues": "https://github.com/sharedcount/sharedcount-php-sdk/issues",
+        "source": "https://github.com/sharedcount/sharedcount-php-sdk"
+    },
     "require": {
         "php": ">=7.4",
         "ext-curl": "*",

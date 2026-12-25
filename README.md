@@ -21,6 +21,8 @@ Then load the application's `vendor/autoload.php`. Composer autoloads the global
 
 ## Lookup
 
+SharedCount serves Facebook and Pinterest. The SDK returns all response fields unchanged, including unknown or historical fields. Run `php examples/offline.php` from this checkout to see how to distinguish zero counts from unavailable data using local fixtures. The example uses cURL's `file://` support and requires no API key.
+
 This example assumes Composer installation. With a direct checkout, use the include above in place of the Composer autoloader. Supply the key from your application's protected settings. The example reads it from `SHAREDCOUNT_API_KEY`.
 
 ```php
