@@ -14,6 +14,19 @@ if (PHP_SAPI === 'cli' && !extension_loaded('curl')) {
     define('CURLE_COULDNT_CONNECT', 7);
     define('CURLE_OPERATION_TIMEDOUT', 28);
 
+    class MockSetupException extends RuntimeException
+    {
+        public function __construct($message, $code, $detail)
+        {
+            parent::__construct($message . $detail);
+            $this->code = $code;
+        }
+    }
+
+    class MockSetupError extends Error
+    {
+    }
+
     function curl_init()
     {
         return new stdClass();
@@ -21,8 +34,40 @@ if (PHP_SAPI === 'cli' && !extension_loaded('curl')) {
 
     function curl_setopt_array($handle, $options)
     {
-        if (strpos($options[CURLOPT_URL], '&url=setup-error') !== false) {
-            throw new LogicException('Simulated setup failure', 42, new Exception('Previous failure'));
+        if (class_exists(ValueError::class, false) && strpos($options[CURLOPT_URL], "\0") !== false) {
+            throw new ValueError('cURL option must not contain any null bytes');
+        }
+        parse_str(parse_url($options[CURLOPT_URL], PHP_URL_QUERY) ?? '', $params);
+        switch ($params['url'] ?? '') {
+            case 'setup-error':
+                throw new LogicException('Simulated setup failure', 42, new Exception('Previous failure'));
+            case 'custom-error':
+                throw new MockSetupException('Custom failure', 43, ' during setup');
+            case 'string-code':
+                throw new MockSetupException('Custom failure', 'E_SETUP', ' with string code');
+            case 'engine-error':
+                throw new Error('Simulated error', 44);
+            case 'type-error':
+                throw new TypeError('Simulated type error');
+            case 'custom-engine-error':
+                throw new MockSetupError('Custom error', 44);
+            case 'fiber-error':
+                // Suspending outside a fiber raises the internal-only FiberError.
+                Fiber::suspend();
+                break;
+            case 'url-in-message':
+                throw new LogicException('Failed setting ' . $options[CURLOPT_URL], 45);
+            case 'key-in-message':
+                throw new TypeError('Invalid key ' . $params['apikey'], 46);
+            case 'encoded-key-in-message':
+                throw new MockSetupException('Invalid key ', 47, rawurlencode($params['apikey']));
+            case ValueError::class:
+            case ArgumentCountError::class:
+            case ArithmeticError::class:
+            case DivisionByZeroError::class:
+            case UnhandledMatchError::class:
+                $type = $params['url'];
+                throw new $type('Simulated error', 48, new Exception('Previous failure'));
         }
         $handle->options = $options;
         return true;

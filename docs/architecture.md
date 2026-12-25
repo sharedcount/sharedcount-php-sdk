@@ -32,10 +32,15 @@ The status is cleared when each transfer starts. Read `getLastHttpStatus()` befo
 | --- | --- | --- |
 | Valid JSON, including an HTTP error | `json_decode($response, true)`, including valid `null` | Final status |
 | Invalid JSON or empty body | `UnexpectedValueException` with the status and JSON diagnostic | Final status |
-| cURL setup failure | `RuntimeException` | `null` |
-| Transfer failure or timeout | `RuntimeException` with the cURL error code | `null` |
+| `curl_init()` or `curl_setopt_array()` returns `false` | `RuntimeException` | `null` |
+| `curl_exec()` returns `false`, including a timeout | `RuntimeException` with the cURL error code | `null` |
+| PHP throws during setup or transfer | Reconstructed throwable with its supported built-in class, otherwise `RuntimeException` | `null` |
 
-HTTP errors with JSON remain inspectable because cURL does not fail on HTTP status alone. The SDK checks `curl_exec()` strictly against `false` and uses `json_last_error()` to distinguish a JSON null from a failed decode. Transfer exceptions use the generic cURL error description to avoid including the query key or customer URL. Avoid logging full traces, which may contain call arguments.
+HTTP errors with JSON remain inspectable because cURL does not fail on HTTP status alone. The SDK checks `curl_exec()` strictly against `false` and uses `json_last_error()` to distinguish a JSON null from a failed decode. For an ordinary transfer failure, the helper uses the generic description from `curl_strerror()`.
+
+If PHP throws, the helper preserves the allowlisted built-in `Exception` classes and built-in errors that inherit the standard `Error` constructor. For example, a null byte in the request URL raises `ValueError` on PHP 8. Custom classes and unsupported constructors fall back to `RuntimeException`. Numeric codes are preserved as integers and other codes become zero.
+
+The helper clears URL arguments and reconstructs the throwable without chaining the original, whose trace may contain the authenticated URL and cURL options. User code such as a POST field's `__toString()` can include request data in its diagnostic. The helper replaces messages containing an HTTP URL with a query, an `apikey=` parameter or the request's encoded or decoded key. Avoid logging full traces because caller arguments can still contain sensitive data.
 
 ## Testing
 
@@ -43,9 +48,11 @@ Run `php tests/run.php` with PHP CLI, cURL, JSON, `proc_open` and permission to 
 
 [Client checks](../tests/client.php) load the SDK from another working directory and use reflection to substitute the local base URL after checking HTTPS defaults. [The router](../tests/router.php) echoes the request, redirects the allowlist route and supplies error and scalar responses. Tests compare both the raw query and parsed values, check the exact bulk text and poll ID, and exercise a refused port and a delayed response. Assertions throw even when PHP assertions are disabled.
 
+Both modes run the [shared fixture cases](../tests/fixtures.php) from the [v1 manifest](../tests/fixtures/v1/manifest.json). The router checks each request before returning the recorded status and body. The client checks the full decoded response or the expected JSON exception.
+
 For environments that block sockets, run `php -n tests/run.php --mock` with a CLI build that loads JSON and omits cURL under `-n`. [The mock](../tests/mock_curl.php) reuses the client checks and router fixtures, verifies total and connection timeout options, and simulates cURL errors. The normal runner always requires the real extension and server.
 
-[CI](../.github/workflows/ci.yml) runs on pushes and pull requests with PHP 7.4 and 8.0 through 8.4. It lints tracked PHP files, validates and installs the Composer package, checks both autoloaded classes and runs the server suite via `composer test`.
+[CI](../.github/workflows/ci.yml) runs on pushes and pull requests with PHP 7.4 and 8.0 through 8.4. It lints tracked PHP files, validates and installs the Composer package, checks both autoloaded classes and runs the server and mock suites separately.
 
 ## Unreleased maintenance changes
 

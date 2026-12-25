@@ -29,3 +29,11 @@ jobs:
           php -r 'require "vendor/autoload.php"; exit(class_exists("CurlHelper") && class_exists("SharedcountApi") ? 0 : 1);'
       - name: Run local HTTP tests
         run: composer test
+      - name: Run mock cURL tests
+        run: |
+          # PHP 7.4 may load JSON as a shared extension.
+          if php -n -r 'exit(extension_loaded("json") ? 0 : 1);'; then
+            php -n tests/run.php --mock
+          else
+            php -n -d extension=json tests/run.php --mock
+          fi

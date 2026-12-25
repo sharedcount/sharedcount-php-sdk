@@ -1,6 +1,17 @@
 <?php
+require_once __DIR__ . '/fixtures.php';
+
 function stubResponse(array $request)
 {
+    if (preg_match('~^/fixtures/([^/]+)(/.*)$~', $request['path'], $matches)) {
+        $request['path'] = $matches[2];
+        return fixtureResponse($matches[1], $request);
+    }
+
+    if ($request['path'] === '/overages/v1.0/usage') {
+        return [200, '{"2026-12-26":{"allow_overages":1,"date":"2026-12-26","queries":1,"quota":1000}}'];
+    }
+
     if ($request['path'] === '/v1.0/domain_whitelist' && $request['method'] === 'GET') {
         return [302, '/v1.0/user/domain_whitelist?' . $request['query'] . '&redirected=1'];
     }

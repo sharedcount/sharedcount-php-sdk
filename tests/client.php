@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/fixtures.php';
+
 // Run with "php tests/run.php". Do not rely on zend.assertions being enabled.
 function checkSame($expected, $actual, $description)
 {
@@ -39,6 +41,7 @@ function checkTraceContents(Throwable $error, $key, $url, $description)
     checkSame(null, $error->getPrevious(), "$description previous exception");
     checkSame(true, isset($error->getTrace()[0]['args']), "$description captured arguments");
     $formats = [
+        'message' => $error->getMessage(),
         'trace' => print_r($error->getTrace(), true),
         'trace string' => $error->getTraceAsString(),
         'exception string' => (string) $error,
@@ -60,14 +63,53 @@ function checkFailureTraces($origin, $refusedOrigin, ReflectionProperty $base)
     $key = bin2hex(random_bytes(16)) . '+/';
     $client = new SharedcountApi($key);
     $cases = [
-        [$origin, 'invalid', UnexpectedValueException::class],
-        [$refusedOrigin, 'invalid', RuntimeException::class],
+        [$origin, 'invalid', UnexpectedValueException::class, 0, null],
+        [$refusedOrigin, 'invalid', RuntimeException::class, CURLE_COULDNT_CONNECT,
+            'cURL request failed: ' . curl_strerror(CURLE_COULDNT_CONNECT)],
     ];
+    if (class_exists(ValueError::class, false)) {
+        // A null byte in a lookup parameter would be percent-encoded.
+        $cases[] = [$origin . "/\0", 'null-byte', ValueError::class, 0, null];
+    }
     if (!extension_loaded('curl')) {
-        $cases[] = [$origin, 'setup-error', LogicException::class];
+        $cases[] = [$origin, 'setup-error', LogicException::class, 42, 'Simulated setup failure'];
+        $cases[] = [$origin, 'custom-error', RuntimeException::class, 43, 'Custom failure during setup'];
+        $cases[] = [$origin, 'string-code', RuntimeException::class, 0, 'Custom failure with string code'];
+        $cases[] = [$origin, 'engine-error', Error::class, 44, 'Simulated error'];
+        $cases[] = [$origin, 'type-error', TypeError::class, 0, 'Simulated type error'];
+        $cases[] = [$origin, 'custom-engine-error', RuntimeException::class, 44, 'Custom error'];
+        if (class_exists(Fiber::class, false)) {
+            $cases[] = [$origin, 'fiber-error', RuntimeException::class, 0, null];
+        }
+        $redacted = 'cURL request failed (sensitive details redacted).';
+        $cases[] = [$origin, 'url-in-message', LogicException::class, 45, $redacted];
+        $cases[] = [$origin, 'key-in-message', TypeError::class, 46, $redacted];
+        $cases[] = [$origin, 'encoded-key-in-message', RuntimeException::class, 47, $redacted];
+        foreach ([
+            ValueError::class, ArgumentCountError::class, ArithmeticError::class,
+            DivisionByZeroError::class, UnhandledMatchError::class,
+        ] as $type) {
+            if (class_exists($type, false)) {
+                $cases[] = [$origin, $type, $type, 48, 'Simulated error'];
+            }
+        }
+    } else {
+        // Native cURL converts POST fields to strings during setup.
+        // PHP 7.4 cURL does not stringify object POST fields, so this path only throws on PHP 8+.
+        if (PHP_VERSION_ID >= 80000) {
+        $body = new class {
+            public function __toString()
+            {
+                throw new LogicException('Cannot submit http://127.0.0.1/path?customer=private');
+            }
+        };
+        $error = expectFailure(LogicException::class, fn() => CurlHelper::curlPost($origin, $body), 'POST conversion');
+        checkSame(false, strpos($error->getMessage(), 'customer='), 'POST conversion query omitted');
+        checkSame(null, $error->getPrevious(), 'POST conversion previous exception');
+        }
     }
 
-    foreach ($cases as [$host, $input, $class]) {
+    foreach ($cases as [$host, $input, $class, $code, $message]) {
         $base->setValue($client, $host . '/v1.0');
         $url = $host . '/v1.0?apikey=' . rawurlencode($key) . '&url=' . $input;
         // Passing these closures to expectFailure would put their captures in its own trace frame.
@@ -83,9 +125,9 @@ function checkFailureTraces($origin, $refusedOrigin, ReflectionProperty $base)
             } catch (Throwable $error) {
                 checkSame($class, get_class($error), "$description exception type");
                 checkTraceContents($error, $key, $url, $description);
-                if ($input === 'setup-error') {
-                    checkSame(42, $error->getCode(), "$description code");
-                    checkSame('Simulated setup failure', $error->getMessage(), "$description message");
+                checkSame($code, $error->getCode(), "$description code");
+                if ($message !== null) {
+                    checkSame($message, $error->getMessage(), "$description message");
                 }
                 continue;
             }
@@ -179,6 +221,7 @@ function runTests($origin, $refusedOrigin)
     }
     echo "PASS HTTP error payloads, malformed JSON and empty responses\n";
 
+    checkFixtures($origin, $base);
     checkFailureTraces($origin, $refusedOrigin, $base);
 
     foreach ([0, -1, 0.5, '1', true, null] as $badTimeout) {

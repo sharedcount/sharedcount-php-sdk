@@ -40,13 +40,17 @@ class CurlHelper
     public function request($url, $body = null)
     {
         $this->lastHttpStatus = null;
+        $target = self::takeUrl($url);
         try {
-            $response = $this->transfer(self::takeUrl($url), $body);
+            $response = $this->transfer($target, $body);
         } catch (Throwable $error) {
             // The transfer and native cURL frames can contain the URL and
             // options array. Recreate the failure without chaining those frames.
-            $type = get_class($error);
-            throw new $type($error->getMessage(), $error->getCode());
+            $message = self::safeMessage($error->getMessage(), $target);
+            $code = $error->getCode();
+            $code = is_numeric($code) ? (int) $code : 0;
+            $type = self::canRecreate($error) ? get_class($error) : RuntimeException::class;
+            throw new $type($message, $code);
         }
 
         // Preserve JSON payloads even on HTTP errors.
@@ -57,6 +61,45 @@ class CurlHelper
             );
         }
         return $result;
+    }
+
+    private static function canRecreate(Throwable $error)
+    {
+        // Only use the standard Error constructor on built-in classes present
+        // in this PHP version. Some built-ins (e.g. FiberError) override it.
+        if ($error instanceof Error) {
+            $class = new ReflectionClass($error);
+            return $class->isInternal()
+                && $class->getConstructor()->getDeclaringClass()->getName() === Error::class;
+        }
+
+        // Custom subclasses can require extra arguments or have side effects.
+        return in_array(get_class($error), [
+            Exception::class, JsonException::class,
+            LogicException::class, BadFunctionCallException::class, BadMethodCallException::class,
+            DomainException::class, InvalidArgumentException::class, LengthException::class,
+            OutOfRangeException::class, RuntimeException::class, OutOfBoundsException::class,
+            OverflowException::class, RangeException::class, UnderflowException::class,
+            UnexpectedValueException::class,
+        ], true);
+    }
+
+    private static function safeMessage($message, $url)
+    {
+        // User code can throw during option conversion. Discard the whole
+        // diagnostic if it quotes a query or a key, even without its label.
+        $redacted = 'cURL request failed (sensitive details redacted).';
+        if (stripos($message, 'apikey=') !== false || preg_match('~https?://[^?\s]*\?~i', $message)) {
+            return $redacted;
+        }
+        if (is_string($url) && preg_match_all('/[?&]apikey=([^&#]+)/i', $url, $matches)) {
+            foreach ($matches[1] as $key) {
+                if (strpos($message, $key) !== false || strpos($message, urldecode($key)) !== false) {
+                    return $redacted;
+                }
+            }
+        }
+        return $message;
     }
 
     private function transfer($url, $body)
