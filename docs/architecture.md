@@ -1,6 +1,6 @@
 # SharedCount PHP SDK architecture
 
-The SDK runs in the caller's PHP process. It has no server deployment step. The legacy baseline is the May 2020 revision `7dc8822`. The [SharedCount API repository](https://github.com/sharedcount/sharedcount-hetzner) is a separate project.
+The SDK runs in the caller's PHP process. It has no server deployment step. The legacy baseline is the May 2020 revision `7dc8822`. The [public API reference](https://www.sharedcount.com/api-docs/reference) shows v1.1 examples. This client uses the v1.0 paths below.
 
 ## Modules and request flow
 
@@ -54,7 +54,7 @@ For environments that block sockets, run `php -n tests/run.php --mock` with a CL
 
 [CI](../.github/workflows/ci.yml) runs on pushes and pull requests with PHP 7.4 and 8.0 through 8.4. It lints tracked PHP files, validates and installs the Composer package, checks both autoloaded classes and runs the server and mock suites separately.
 
-## Unreleased maintenance changes
+## Maintenance changes in v1.1.0
 
 - Remove any whole-value pre-encoding workaround for lookup URLs, keys or bulk IDs. Existing percent escapes within a URL are preserved. Bulk request bodies retain their original format.
 - Previously unbounded requests now have total and connection timeouts. Use `setTimeout()` with a positive integer number of seconds to override the total. The connection limit also shrinks when the total is below ten seconds.
