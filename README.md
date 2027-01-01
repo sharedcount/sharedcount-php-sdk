@@ -4,6 +4,8 @@ This client calls the SharedCount v1.0 API from your PHP application. It support
 
 ## Installation
 
+To install the [v1.1.0 release](https://github.com/sharedcount/sharedcount-php-sdk/tree/v1.1.0) from Packagist, run `composer require sharedcount/sharedcount-sdk:1.1.0` in your application and load `vendor/autoload.php`.
+
 For a checkout, load `index.php` by its path. For example, in a script next to the SDK directory use the following line.
 
 ```php
@@ -17,7 +19,7 @@ composer config repositories.sharedcount path ../sharedcount-php-sdk
 composer require "sharedcount/sharedcount-sdk:@dev"
 ```
 
-Then load the application's `vendor/autoload.php`. Composer autoloads the global classes `SharedcountApi` and `CurlHelper`. These instructions work with a local copy. The current registry release and ownership are unverified.
+Then load the application's `vendor/autoload.php`. Composer autoloads the global classes `SharedcountApi` and `CurlHelper`.
 
 ## Lookup
 
@@ -64,13 +66,14 @@ $submission = $client->bulkPost([
     'https://example.com/first?x=1&y=2',
     'https://example.com/second#comments',
 ]);
-if ($client->getLastHttpStatus() < 400 && isset($submission['bulk_id'])) {
-    $result = $client->bulkGet($submission['bulk_id']);
+$bulkId = $submission['bulk_id'] ?? null;
+if ($client->getLastHttpStatus() < 400 && is_string($bulkId) && $bulkId !== '') {
+    $result = $client->bulkGet($bulkId);
     $pollStatus = $client->getLastHttpStatus();
 }
 ```
 
-Bulk POST sends the URLs unchanged as `text/plain`, separated by a single newline. Supply one URL per element. Each poll is one request. If a job is pending, poll again later.
+Bulk POST sends the URLs unchanged as `text/plain`, separated by a single newline. Supply one URL per element. A partial submission can return both a `bulk_id` for accepted URLs and `error['Failed urls']` for rejected ones. If no URLs are accepted, there is no job to poll. Each poll is one request. If a job is pending, poll again later.
 
 Use `quota()` for the current allocation, `usage()` for usage history, `getWhiteListedDomains()` for the domain allowlist and `status()` for public service status. The allowlist request follows the API redirect. Only `status()` omits the API key. Keep query strings, request URLs and exception traces out of logs.
 
